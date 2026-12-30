@@ -13,32 +13,52 @@ const status = t => $('#status').textContent = t || voortgang();
 /* Eerste zin apart (snel beginnen), daarna langere stukken: dat klinkt vloeiender. */
 function stukken(tekst){
   const uit = [];
-  for (const z of tekst.trim().split(/(?<=[.!?])\s+/)) uit.length > 1 && (uit.at(-1) + z).length < 130 ? uit[uit.length-1] += ' ' + z : uit.push(z);
+  for (const z of tekst.trim().split(/(?<=[.!?])\s+/)) uit.length > 1 && (uit.at(-1) + z).length < 75 ? uit[uit.length-1] += ' ' + z : uit.push(z);
   return uit;
 }
 let geluid = null, bronnen = [];
 function stil(){
-  if (bezig) window.SprAAk?.stop();
-  praat++; bezig = false; bronnen.forEach(b => { b.onended = null; try { b.stop(); } catch {} }); bronnen = [];
+  praat++; bronnen.forEach(b => { b.onended = null; try { b.stop(); } catch {} }); bronnen = [];
   document.querySelectorAll('.luister').forEach(b => b.classList.remove('bezig')); status();
 }
-let bezig = false;
+/* De stem laadt al bij het openen van de site, zodat Luister meteen werkt.
+   Van elke pagina wordt de eerste zin alvast gemaakt; gemaakte zinnen worden onthouden. */
+let stemKlaar = false, straksKlaar;
+const gemaakt = new Map();
+function maak(zin){
+  if (!gemaakt.has(zin)) {
+    if (gemaakt.size > 40) gemaakt.delete(gemaakt.keys().next().value);
+    const p = SprAAk.generate(zin, { profile:'baart', published:true }); gemaakt.set(zin, p);
+    p.then(() => stemKlaar = true, () => gemaakt.delete(zin));
+  }
+  return gemaakt.get(zin);
+}
+function alvast(){
+  clearTimeout(straksKlaar);
+  if (stemKlaar) straksKlaar = setTimeout(() => { const b = $('#pagina .luister'); if (b && !b.classList.contains('bezig')) maak(stukken(b.dataset.zeg)[0]).catch(() => {}); }, 300);
+}
+async function laadStem(){
+  if (!window.SprAAk || navigator.connection?.saveData) return;
+  const ik = praat; status('De stem van bAArt wordt alvast geladen …');
+  try { await SprAAk.preload({ profile:'baart', published:true }); stemKlaar = true; alvast(); } catch (e) { console.warn(e); }
+  if (ik === praat) status();
+}
 async function zeg(tekst, knop){
   if (knop?.classList.contains('bezig')) return stil();
   stil(); const ik = praat;
   if (!window.SprAAk) return status('De stem van bAArt is nu niet bereikbaar.');
-  knop?.classList.add('bezig'); status('De stem van bAArt wordt geladen …'); bezig = true;
+  knop?.classList.add('bezig'); status(stemKlaar ? 'bAArt denkt na …' : 'De stem van bAArt wordt geladen. Nog even geduld …');
   try {
     geluid ||= new (window.AudioContext || window.webkitAudioContext)(); await geluid.resume();
     let straks = 0, laatste;
     for (const zin of stukken(tekst)) {
-      const r = await SprAAk.generate(zin, { profile:'baart', published:true }); if (ik !== praat) return;
+      const r = await maak(zin); if (ik !== praat) return;
       const buf = geluid.createBuffer(1, r.samples.length, r.sampleRate); buf.copyToChannel(r.samples, 0);
       const b = geluid.createBufferSource(); b.buffer = buf; b.connect(geluid.destination);
       straks = Math.max(straks, geluid.currentTime + .03); b.start(straks); straks += buf.duration + .15;
       laatste = new Promise(klaar => b.onended = klaar); bronnen.push(b); status('bAArt praat …');
     }
-    bezig = false; await laatste; if (ik === praat) stil();
+    await laatste; if (ik === praat) stil();
   } catch (e) { if (ik === praat) { console.error(e); stil(); status('De stem van bAArt is nu niet bereikbaar.'); } }
 }
 const luister = t => `<button class="luister" data-zeg="${t.replace(/"/g,'&quot;')}">🔊 Luister</button>`;
@@ -67,7 +87,7 @@ function tekenMenu(plek){
 /* ---- schermen (rechts) ---- */
 function begin(){
   stil(); nu = null; open = null; tekenMenu('begin');
-  pagina.innerHTML = `<div class="hero"><div class="hero-art"><span class="tekens" aria-hidden="true"><i>+</i><i>×</i><i>%</i><i>÷</i><i>=</i><i>−</i></span><img src="assets/baart.webp?v=2" alt="bAArt, een paars met oranje robot met bril en rekenmachine"></div>
+  pagina.innerHTML = `<div class="hero"><div class="hero-art"><span class="tekens" aria-hidden="true"><i>+</i><i>×</i><i>%</i><i>÷</i><i>=</i><i>−</i></span><img src="assets/baart.webp?v=3" alt="bAArt, een paars met oranje robot met bril en een rekenboek"></div>
   <div class="hero-copy"><p class="kicker">Rekenen · Medewerker ICT</p><h1>Hallo! Ik ben bAArt.</h1><p>Jouw rekenmaat. Samen rekenen we met kabels, laptops en servers. Stap voor stap.</p>
   <div class="rij"><button class="primary oranje" data-onderdeel="0">▶ Start met rekenen</button>${luister(HALLO)}</div></div></div>`;
 }
@@ -164,3 +184,5 @@ begin();
 /* Tussen 600 en 1020 pixels breed schaalt het hele frame mee; smaller is de telefoonweergave. */
 function schaal(){ $('#stage').style.zoom = innerWidth >= 600 ? Math.min(1, (innerWidth - 20) / 1000) : ''; }
 addEventListener('resize', schaal); schaal();
+laadStem();
+new MutationObserver(alvast).observe(pagina, { childList:true });
