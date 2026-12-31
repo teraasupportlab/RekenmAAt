@@ -178,9 +178,26 @@ view.addEventListener('click', e => {
     if (stemAan) zeg(k[2] ? zegGoed(v, k[1]) : zegFout(k[1]));
   }
 });
-/* Na de eerste klik op Luister geeft bAArt ook gesproken feedback. */
-let stemAan = false;
-view.addEventListener('click', e => { if (e.target.closest('.luister')) stemAan = true; }, true);
+/* bAArt leest elke pagina vanzelf voor en geeft gesproken feedback, tenzij de student de stem uitzet.
+   Browsers laten geluid meestal pas toe na de eerste klik; tot die tijd wacht hij. */
+let stemAan = true, straksPraten; try { stemAan = localStorage.getItem(KEY + '-stem') !== 'uit'; } catch {}
+const magGeluid = () => navigator.userActivation?.hasBeenActive || geluid?.state === 'running';
+function vanzelf(){
+  clearTimeout(straksPraten);
+  straksPraten = setTimeout(() => {
+    const b = $('#pagina .luister');
+    if (b && stemAan && magGeluid() && !b.classList.contains('bezig') && !navigator.connection?.saveData) zeg(b.dataset.zeg, b);
+  }, 250);
+}
+function stemKnop(){
+  const b = $('#stem'); b.textContent = stemAan ? '🔊' : '🔇'; b.setAttribute('aria-pressed', stemAan);
+  b.title = b.ariaLabel = stemAan ? 'De stem van bAArt staat aan. Klik om uit te zetten.' : 'De stem van bAArt staat uit. Klik om aan te zetten.';
+}
+$('#stem').onclick = () => {
+  stemAan = !stemAan; try { localStorage.setItem(KEY + '-stem', stemAan ? 'aan' : 'uit'); } catch {}
+  stemKnop(); clearTimeout(straksPraten); stil(); if (stemAan) vanzelf();
+};
+stemKnop();
 view.addEventListener('submit', e => {
   e.preventDefault();
   const v = huidig(), inp = e.target.querySelector('input'), g = getal(inp.value);
@@ -199,4 +216,8 @@ begin();
 function schaal(){ $('#stage').style.zoom = innerWidth >= 600 ? Math.min(1, (innerWidth - 20) / 1000) : ''; }
 addEventListener('resize', schaal); schaal();
 laadStem();
-new MutationObserver(alvast).observe(pagina, { childList:true });
+new MutationObserver(() => { alvast(); vanzelf(); }).observe(pagina, { childList:true });
+/* Begroeting: meteen als de browser het toestaat, anders bij de eerste klik naast een knop. */
+try { geluid = new (window.AudioContext || window.webkitAudioContext)(); } catch {}
+vanzelf();
+document.addEventListener('click', e => { if (!e.target.closest('button,a,input')) vanzelf(); }, { once:true });
