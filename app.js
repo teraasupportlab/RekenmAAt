@@ -25,9 +25,16 @@ function stil(){
    Van elke pagina wordt de eerste zin alvast gemaakt; gemaakte zinnen worden onthouden. */
 let stemKlaar = false, straksKlaar;
 const gemaakt = new Map();
+/* Begroeting en korte reacties blijven altijd bewaard. */
+const [HOI, ...REST] = stukken(HALLO), VAST = [HOI, 'Goed zo!', 'Nog niet.', 'Goed!', ...REST];
+/* sprAAk.js laadt apart; bij traag internet kan dat later klaar zijn dan deze pagina. */
+const spraakScript = new Promise(klaar => {
+  if (window.SprAAk || document.readyState === 'complete') return klaar();
+  $('script[src*="sprAAk.js"]')?.addEventListener('load', klaar); addEventListener('load', klaar);
+});
 function maak(zin){
   if (!gemaakt.has(zin)) {
-    if (gemaakt.size > 40) gemaakt.delete(gemaakt.keys().next().value);
+    if (gemaakt.size > 40) gemaakt.delete([...gemaakt.keys()].find(z => !VAST.includes(z)));
     const p = SprAAk.generate(zin, { profile:'baart', published:true }); gemaakt.set(zin, p);
     p.then(() => stemKlaar = true, () => gemaakt.delete(zin));
   }
@@ -38,18 +45,25 @@ function alvast(){
   if (stemKlaar) straksKlaar = setTimeout(() => { const b = $('#pagina .luister'); if (b && !b.classList.contains('bezig')) maak(stukken(b.dataset.zeg)[0]).catch(() => {}); }, 300);
 }
 async function laadStem(){
-  if (!window.SprAAk || navigator.connection?.saveData) return;
+  if (navigator.connection?.saveData) return;
+  await spraakScript; if (!window.SprAAk) return;
   const ik = praat; status('De stem van bAArt wordt alvast geladen …');
-  try { await SprAAk.preload({ profile:'baart', published:true }); stemKlaar = true; alvast(); } catch (e) { console.warn(e); }
+  for (const pauze of [2000, 6000, 0]) {   // hapert het netwerk, dan nog twee keer proberen
+    try { await SprAAk.preload({ profile:'baart', published:true }); stemKlaar = true; break; }
+    catch (e) { console.warn('Stem laden mislukt', e); if (pauze) await new Promise(r => setTimeout(r, pauze)); }
+  }
   if (ik === praat) status();
+  if (!stemKlaar) return;
+  alvast();
+  for (const zin of VAST) await maak(zin).catch(e => console.warn('Voorbereiden mislukt', e));
 }
 async function zeg(tekst, knop){
   if (knop?.classList.contains('bezig')) return stil();
   stil(); const ik = praat;
-  if (!window.SprAAk) return status('De stem van bAArt is nu niet bereikbaar.');
   knop?.classList.add('bezig'); status(stemKlaar ? 'bAArt denkt na …' : 'De stem van bAArt wordt geladen. Nog even geduld …');
   try {
     geluid ||= new (window.AudioContext || window.webkitAudioContext)(); await geluid.resume();
+    await spraakScript; if (ik !== praat) return; if (!window.SprAAk) throw Error('sprAAk.js is niet geladen');
     let straks = 0, laatste;
     for (const zin of stukken(tekst)) {
       const r = await maak(zin); if (ik !== praat) return;
